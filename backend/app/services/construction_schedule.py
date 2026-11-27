@@ -1,8 +1,12 @@
-"""施工排期领域服务：排期制定与变更签证、工序编排联动，变更签认后自动调整。"""
+"""施工排期领域服务：排期制定与变更签证、工序编排联动，变更签认后自动调整。
+
+另外承载「延期排期 -> 查询同工种可用窗口 -> 发起调班 -> 领工员接收」的闭环。
+"""
 from __future__ import annotations
 
 from typing import Any
 
+from app.services import schedule_shift
 from app.services.base import BaseModuleService
 from app.store import store
 
@@ -11,10 +15,15 @@ class ConstructionScheduleService(BaseModuleService):
     MODULE = "construction_schedule"
     ENTITY = "排期计划"
     OPERATION_TERM = "发布排期"
-    LIST_FIELDS = ["计划工序", "开始日期", "结束日期", "资源配置", "里程碑节点", "编制人", "计划版本", "备注说明"]
+    LIST_FIELDS = [
+        "计划工序", "开始日期", "结束日期", "资源配置", "里程碑节点", "编制人", "计划版本", "备注说明",
+        "班次日期", "班次开始", "班次结束", "工匠姓名", "回执编号",
+    ]
     REQUIRED_FIELDS = ["计划工序", "开始日期", "结束日期"]
     STATUS_ORDER = ["编制中", "已发布", "执行中", "已延期"]
     ACTION_RULES = {"发布排期": "已发布", "启动执行": "执行中", "申请延期": "已延期"}
+    # 调班不由通用状态机驱动，而是交给 schedule_shift 的时段校验。
+    EXTRA_ACTIONS = ["确认调班", "接收调班"]
     NEGATIVE_ACTIONS = []
 
     def cross_module_verify(
@@ -45,6 +54,23 @@ class ConstructionScheduleService(BaseModuleService):
                 return False, "延期需要已签认的变更签证支撑"
         return True, ""
 
+    def handle_extra_action(
+        self, entry_id: int, action: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        payload = payload or {}
+        if action == "确认调班":
+            return schedule_shift.create_shift_swap(entry_id, payload)
+        if action == "接收调班":
+            swap_id = payload.get("swap_id") or payload.get("调班单号")
+            if not swap_id:
+                entry = self.get_entry(entry_id) or {}
+                swap_id = entry.get("调班单号")
+            if not swap_id:
+                return {"ok": False, "message": "该排期还没有可接收的调班单"}
+            return schedule_shift.receive_shift_swap(
+                int(swap_id), payload.get("operator") or payload.get("接收人"))
+        return None
+
     def cross_module_effect(
         self, entry_id: int, action: str, entry: dict[str, Any]
     ) -> list[dict]:
@@ -70,7 +96,16 @@ class ConstructionScheduleService(BaseModuleService):
         all_rows = store.rows(self.MODULE)
         base["timeline"] = [
             {"工序": r.get("计划工序"), "开始": r.get("开始日期"), "结束": r.get("结束日期"),
-             "里程碑": r.get("里程碑节点"), "状态": r.get("status")}
+             "里程碑": r.get("里程碑节点"), "状态": r.get("status"),
+             "班次": f"{r.get('班次开始')}-{r.get('班次结束')}" if r.get("班次开始") else ""}
             for r in all_rows
+        ]
+        base["shift_ledger"] = [
+            {
+                "id": r.get("id"), "工匠姓名": r.get("工匠姓名"), "技艺类别": r.get("技艺类别"),
+                "日期": r.get("日期"), "开始时间": r.get("开始时间"), "结束时间": r.get("结束时间"),
+                "状态": r.get("status"), "计划工序": r.get("计划工序"), "回执编号": r.get("回执编号"),
+            }
+            for r in store.rows("craftsman_shift")
         ]
         return base

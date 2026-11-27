@@ -95,8 +95,18 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
-    return ActionResult(ok=entry is not None, message=message, entry=entry)
+    values = dict(payload.values)
+    if payload.operator:
+        values.setdefault("operator", payload.operator)
+    if payload.swap_id:
+        values.setdefault("swap_id", payload.swap_id)
+    entry, message = service.run_action(entry_id, payload.action.strip(), values)
+    result = ActionResult(ok=entry is not None, message=message, entry=entry)
+    # 调班冲突等需要把可用窗口一并回给页面，便于失败后接着选下一段。
+    detail = getattr(service, "last_action_detail", None)
+    if isinstance(detail, dict):
+        result.detail = detail
+    return result
 
 
 # ── 跨模块联动查询 API ──

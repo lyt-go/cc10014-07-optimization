@@ -65,7 +65,7 @@ npm run dev
 | 档案归档 | `archive_mgmt` | 修缮档案 | 档案名称、档案类别、形成日期 |
 | 专家评审 | `expert_review` | 评审意见 | 评审方案、专家姓名、专业领域 |
 | 安全交底 | `safety_briefing` | 交底记录 | 交底工序、危险源、防护措施 |
-| 施工排期 | `construction_schedule` | 排期计划 | 计划工序、开始日期、结束日期 |
+| 施工排期 | `construction_schedule` | 排期计划 | 计划工序、开始日期、结束日期、班次日期、班次开始、班次结束、工匠姓名、回执编号 |
 | 变更签证 | `change_order` | 变更签证单 | 变更事项、变更原因、影响工序 |
 | 竣工总结 | `completion_summary` | 竣工报告 | 修缮项目、开工日期、竣工日期 |
 
@@ -76,6 +76,13 @@ npm run dev
   `frontend/src/domain/<模块>.ts`，用于承载真实业务差异并维持36题位容量。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+- 施工排期调班：`backend/app/services/schedule_shift.py` 负责同工种可用窗口、
+  调班确认与到岗台账；固定路径接口在 `backend/app/routers/shift.py`。确认调班后
+  排期清单与到岗台账写同一组班次，并同步生成工匠分配待办供领工员接收。
+- 调班接口：`GET /api/construction_schedule/delayed/list`、
+  `GET /api/construction_schedule/{id}/available-windows`、
+  `GET /api/construction_schedule/{id}/shift-ledger`、
+  `POST /api/shift-swap`、`POST /api/shift-swap/{id}/confirm|receive`。
 
 领域：应用开发
 子方向：web前端/全栈开发

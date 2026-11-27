@@ -1,8 +1,13 @@
-"""工匠分配领域服务：工匠到岗后影响工序可执行状态，与安全交底联动。"""
+"""工匠分配领域服务：工匠到岗后影响工序可执行状态，与安全交底联动。
+
+调班确认后会在这里生成一条待接收的分配单，领工员「确认到岗」即完成接收，
+并把到岗台账里的班次同步为已到岗。
+"""
 from __future__ import annotations
 
 from typing import Any
 
+from app.services import schedule_shift
 from app.services.base import BaseModuleService
 from app.store import store
 
@@ -15,12 +20,16 @@ class CraftsmanAssignService(BaseModuleService):
     REQUIRED_FIELDS = ["工匠姓名", "技艺类别", "资质等级"]
     STATUS_ORDER = ["待分配", "已分配", "已到岗", "已调离"]
     ACTION_RULES = {"执行分配": "已分配", "确认到岗": "已到岗", "调离工匠": "已调离"}
+    EXTRA_ACTIONS = ["接收调班"]
     NEGATIVE_ACTIONS = []
 
     def cross_module_verify(
         self, entry_id: int, action: str, entry: dict[str, Any]
     ) -> tuple[bool, str]:
         if action == "确认到岗":
+            # 已确认的调班单自带班次，确认到岗即接收该班次。
+            if entry.get("调班单号"):
+                return True, ""
             # 确认到岗前检查：分配工序对应的安全交底是否已签认
             process = entry.get("分配工序", "")
             safety_records = [
@@ -48,12 +57,29 @@ class CraftsmanAssignService(BaseModuleService):
                 return False, f"工序「{process}」正在施工中，无法调离工匠"
         return True, ""
 
+    def handle_extra_action(
+        self, entry_id: int, action: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        if action != "接收调班":
+            return None
+        entry = self.get_entry(entry_id)
+        if entry is None:
+            return {"ok": False, "message": f"工匠分配单 {entry_id} 不存在"}
+        swap_id = payload.get("swap_id") or entry.get("调班单号")
+        if not swap_id:
+            return {"ok": False, "message": "该分配单没有关联的调班单"}
+        result = schedule_shift.receive_shift_swap(
+            int(swap_id), payload.get("operator") or payload.get("接收人"))
+        return result
+
     def cross_module_effect(
         self, entry_id: int, action: str, entry: dict[str, Any]
     ) -> list[dict]:
         effects = []
         if action == "确认到岗":
             process = entry.get("分配工序", "")
+            # 调班生成的分配单：到岗台账同步为已到岗
+            schedule_shift.receive_for_assignment(entry)
             # 到岗后更新关联工序的工匠状态
             for ws_row in store.rows("work_sequence"):
                 if ws_row.get("所需工匠", "") == process or ws_row.get("工序名称", "") == process:

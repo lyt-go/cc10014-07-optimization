@@ -19,6 +19,7 @@ class ActionResult(BaseModel):
     ok: bool
     message: str
     entry: dict[str, Any] | None = None
+    detail: dict[str, Any] | None = None
 
 
 class EntryPayload(BaseModel):
@@ -29,3 +30,7 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 调班等需要携带时段的工作流动作：工匠、日期、起止时间和幂等键。
+    values: dict[str, Any] = Field(default_factory=dict)
+    operator: str | None = None
+    swap_id: int | None = None

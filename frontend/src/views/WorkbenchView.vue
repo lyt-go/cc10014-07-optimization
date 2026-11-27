@@ -28,6 +28,21 @@
       </span>
     </p>
 
+    <ShiftSwapPanel
+      v-if="meta.key === 'construction_schedule'"
+      mode="schedule"
+      title="延期排期调班"
+      description="从延期排期查询同工种可用窗口，选定时段直接确认调班；确认结果同步到工匠分配待办。"
+      @changed="reload"
+    />
+    <ShiftSwapPanel
+      v-if="meta.key === 'craftsman_assign'"
+      mode="receive"
+      title="调班接收待办"
+      description="领工员接收调班后同步确认工匠到岗，排期清单与到岗台账保持同一班次。"
+      @changed="reload"
+    />
+
     <form class="filter-bar" @submit.prevent="reload">
       <label v-for="field in filterFields" :key="field" class="filter-item">
         <span>{{ field }}</span>
@@ -107,6 +122,7 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
+import ShiftSwapPanel from '@/components/ShiftSwapPanel.vue'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()

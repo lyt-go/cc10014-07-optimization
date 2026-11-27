@@ -5,9 +5,13 @@
 """
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from app.store import store
+
+# 并发请求各自保留最近一次动作的结果，避免互相覆盖冲突明细。
+_ACTION_STATE = threading.local()
 
 
 class BaseModuleService:
@@ -17,7 +21,18 @@ class BaseModuleService:
     REQUIRED_FIELDS: list[str] = []
     STATUS_ORDER: list[str] = []
     ACTION_RULES: dict[str, str] = {}
+    # 不受状态机驱动、由领域服务自行处理的动作（如调班确认）。
+    EXTRA_ACTIONS: list[str] = []
     NEGATIVE_ACTIONS: list[str] = []
+
+    @property
+    def last_action_detail(self) -> dict[str, Any] | None:
+        """当前请求线程最近一次 EXTRA_ACTIONS 的完整结果。"""
+        return getattr(_ACTION_STATE, "detail", None)
+
+    @last_action_detail.setter
+    def last_action_detail(self, value: dict[str, Any] | None) -> None:
+        _ACTION_STATE.detail = value
 
     # ── 跨模块业务扩展点（子类可覆盖） ──
     def cross_module_verify(
@@ -31,6 +46,12 @@ class BaseModuleService:
     ) -> list[dict]:
         """动作执行后的跨模块副作用。返回受影响的联动条目列表。"""
         return []
+
+    def handle_extra_action(
+        self, entry_id: int, action: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        """处理 EXTRA_ACTIONS 里的动作；返回 None 表示交给通用状态机。"""
+        return None
 
     # ── 基础 CRUD ──
     def list_entries(
@@ -77,8 +98,20 @@ class BaseModuleService:
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def run_action(
+        self, entry_id: int, action: str, payload: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
         """执行动作：幂等检查 -> 前置校验 -> 状态变更 -> 跨模块联动。"""
+        payload = payload or {}
+        if action in self.EXTRA_ACTIONS:
+            result = self.handle_extra_action(entry_id, action, payload)
+            if result is not None:
+                self.last_action_detail = result
+                entry = None
+                if result.get("ok"):
+                    entry = self.get_entry(entry_id) or result.get("entry")
+                return entry, str(result.get("message", ""))
+        self.last_action_detail = None
         # 幂等检查
         if store.check_idempotent(self.MODULE, entry_id, action):
             entry = store.find(self.MODULE, entry_id)
